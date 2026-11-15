@@ -132,6 +132,4 @@ Les prédictions et les visualisations Grad-CAM sont expérimentales et ne rempl
 
 Projet réalisé dans le cadre d'un projet académique.
 
-## Licence
 
-À définir par l'équipe.
