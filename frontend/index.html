@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NeuroTrace — Détection IA & Traçabilité Blockchain IRM Cérébrales</title>
+  <meta name="description" content="Plateforme médicale de détection de tumeurs cérébrales par ResNet50, explicabilité Grad-CAM et traçabilité immuable sur Hyperledger Fabric." />
+  
+  <!-- Favicon SVG Data URI -->
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2306b6d4' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><path d='M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2zm0 18a8 8 0 1 1 8-8 8 8 0 0 1-8 8z'/><path d='M12 6v6l4 2'/></svg>" />
+
+  <!-- Google Fonts: Inter & JetBrains Mono -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- External Lightweight Libraries: Chart.js & Lucide Icons -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/lucide@0.395.0/dist/umd/lucide.min.js"></script>
+
+  <!-- NeuroTrace Stylesheets -->
+  <link rel="stylesheet" href="css/variables.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/layout.css" />
+  <link rel="stylesheet" href="css/components.css" />
+  <link rel="stylesheet" href="css/pages.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- ====================================================================
+         Sidebar Navigation
+         ==================================================================== -->
+    <aside class="app-sidebar" aria-label="Navigation principale">
+      <div class="sidebar-header">
+        <div class="brand-logo-icon">
+          <i data-lucide="brain-circuit"></i>
+        </div>
+        <div class="brand-text-wrapper">
+          <div class="brand-title">NeuroTrace</div>
+          <div class="brand-badge">Medical AI & Trust</div>
+        </div>
+      </div>
+
+      <nav class="sidebar-nav">
+        <span class="nav-section-label">Supervision</span>
+        <a href="#dashboard" class="nav-item active" id="nav-dashboard">
+          <i data-lucide="layout-dashboard"></i>
+          <span>Vue d'ensemble</span>
+        </a>
+
+        <span class="nav-section-label">Diagnostic Médical</span>
+        <a href="#analyze" class="nav-item" id="nav-analyze">
+          <i data-lucide="scan-line"></i>
+          <span>Nouvelle Analyse</span>
+          <span class="nav-badge-count">Pipeline</span>
+        </a>
+        <a href="#result" class="nav-item" id="nav-result">
+          <i data-lucide="file-check-2"></i>
+          <span>Résultats & Grad-CAM</span>
+        </a>
+        <a href="#history" class="nav-item" id="nav-history">
+          <i data-lucide="archive"></i>
+          <span>Registre des Cas</span>
+        </a>
+        <a href="#details" class="nav-item" id="nav-details">
+          <i data-lucide="folder-kanban"></i>
+          <span>Détails d'un Cas</span>
+        </a>
+
+        <span class="nav-section-label">Sécurité & Blockchain</span>
+        <a href="#blockchain" class="nav-item" id="nav-blockchain">
+          <i data-lucide="network"></i>
+          <span>Traçabilité & DAG</span>
+        </a>
+        <a href="#integrity" class="nav-item" id="nav-integrity">
+          <i data-lucide="shield-check"></i>
+          <span>Vérification d'Intégrité</span>
+        </a>
+      </nav>
+
+      <!-- Sidebar Footer / System Monitor -->
+      <div class="sidebar-footer">
+        <div class="system-status-box">
+          <div class="status-row">
+            <span class="status-label">
+              <span class="status-indicator offline" id="header-api-status-badge"></span>
+              <span id="header-api-status-text">API Détection...</span>
+            </span>
+            <button type="button" class="btn-ghost btn-sm" id="btn-api-settings" title="Paramètres du Backend" style="padding: 2px;">
+              <i data-lucide="settings" style="font-size: 0.85rem;"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- ====================================================================
+         Main Workspace & Content
+         ==================================================================== -->
+    <div class="app-main">
+      <!-- Top Navigation Header -->
+      <header class="app-header">
+        <div class="header-left">
+          <button type="button" class="sidebar-toggle-btn" id="btn-toggle-sidebar" aria-label="Basculer le menu">
+            <i data-lucide="menu"></i>
+          </button>
+          <div class="header-title-wrapper">
+            <h1 id="header-view-title">Tableau de Bord Médical</h1>
+            <span class="header-subtitle" id="header-view-subtitle">
+              Vue d'ensemble des cas, des métriques d'IA et de l'état du système
+            </span>
+          </div>
+        </div>
+
+        <div class="header-right">
+          <div class="header-clock" id="header-clock-display">
+            <i data-lucide="clock"></i> Chargement de l'heure...
+          </div>
+          <a href="#analyze" class="btn btn-primary btn-sm">
+            <i data-lucide="plus-circle"></i> Analyser une IRM
+          </a>
+        </div>
+      </header>
+
+      <!-- Dynamic View Container (SPA mount point) -->
+      <main class="view-container" id="main-view">
+        <!-- Rendered dynamically by active page module -->
+      </main>
+
+      <!-- Universal Application Footer -->
+      <footer class="app-footer">
+        <div>
+          <strong>NeuroTrace Medical Platform v1.0</strong> &mdash; Intelligence artificielle et blockchain au service de la traçabilité des analyses IRM cérébrales.
+        </div>
+        <div>
+          Conçu pour ResNet50, Grad-CAM, PostgreSQL et Hyperledger Fabric.
+        </div>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Toast Notification Container -->
+  <div id="toast-container" aria-live="polite"></div>
+
+  <!-- Application Bootstrap -->
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

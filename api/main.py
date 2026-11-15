@@ -25,18 +25,20 @@ if str(SRC_DIR) not in sys.path:
 # ============================================================
 
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.responses import FileResponse
 from sqlalchemy import desc
 
 from neurotrace.ai.predictor import MRIPredictor
 from neurotrace.preprocessing.processor import MRIImageProcessor
 from neurotrace.storage.artifact_service import ArtifactStorageService
 from neurotrace.storage.database import SessionLocal
-from neurotrace.storage.models import Case, Artifact
+from neurotrace.storage.models import Case, Artifact, Base
 from neurotrace.validation.validator import PredictionValidator
 from neurotrace.ai.predictor import PredictionResult
 from neurotrace.explainability.gradcam import GradCAM
 from neurotrace.blockchain.integrity_verifier import integrity_verifier
 from neurotrace.blockchain.fabric_client import fabric_client
+from neurotrace.agents.orchestrator import OrchestratorAgent
 
 
 # ============================================================
@@ -48,6 +50,12 @@ app = FastAPI(
     description="API de détection et de traçabilité des tumeurs cérébrales",
     version="1.0.0"
 )
+
+# S'assurer que les tables de base de données existent (PostgreSQL ou SQLite local)
+try:
+    Base.metadata.create_all(bind=SessionLocal().get_bind())
+except Exception as _init_db_err:
+    print(f"[NeuroTrace] Avertissement initialisation tables : {_init_db_err}")
 
 image_processor = MRIImageProcessor()
 artifact_service = ArtifactStorageService()
@@ -109,6 +117,160 @@ def generate_case_id():
     next_number = max(numbers, default=0) + 1
 
     return f"CASE_{next_number:03d}"
+
+
+def serialize_case(session, case):
+    """Construit la représentation API d'un cas à partir de ses artefacts persistés."""
+    artifacts = (
+        session.query(Artifact)
+        .filter(Artifact.case_id == case.case_id)
+        .order_by(Artifact.timestamp.asc())
+        .all()
+    )
+    latest_by_type = {}
+    for artifact in artifacts:
+        latest_by_type[artifact.artifact_type] = artifact
+
+    def read_json(artifact_type):
+        artifact = latest_by_type.get(artifact_type)
+        if artifact is None or not artifact.storage_reference:
+            return {}
+        with Path(artifact.storage_reference).open(encoding="utf-8") as result_file:
+            return json.load(result_file)
+
+    prediction = read_json("prediction_ia")
+    validation = read_json("validation_ia")
+    image_types = {
+        "image_originale": "original",
+        "image_pretraitee": "processed",
+        "heatmap_gradcam": "heatmap",
+        "explication_gradcam": "gradcam",
+    }
+
+    return {
+        "case_id": case.case_id,
+        "patient_pseudo_id": case.case_id,
+        "created_at": case.created_at.isoformat(),
+        "status": validation.get("status", "En cours"),
+        "is_valid": validation.get("is_valid"),
+        "predicted_class": prediction.get("predicted_class"),
+        "confidence": prediction.get("confidence"),
+        "class_scores": prediction.get("class_scores", {}),
+        "model_id": prediction.get("model_id"),
+        "validation_reasons": validation.get("reasons", []),
+        "images": {
+            image_types[artifact_type]: (
+                f"/cases/{case.case_id}/images/{image_types[artifact_type]}"
+            )
+            for artifact_type in image_types
+            if artifact_type in latest_by_type
+        },
+        "artifacts": [
+            {
+                "artifact_id": artifact.artifact_id,
+                "artifact_type": artifact.artifact_type,
+                "sha256": artifact.sha256,
+                "parent_artifact_id": artifact.parent_artifact_id,
+                "timestamp": artifact.timestamp.isoformat(),
+                "blockchain_status": (
+                    (artifact.details or {}).get("blockchain", {}).get("status", "pending")
+                ),
+                "category": next(
+                    (
+                        category
+                        for artifact_kind, category in (
+                            ("image_originale", "original"),
+                            ("image_pretraitee", "processed"),
+                            ("prediction_ia", "results"),
+                            ("validation_ia", "results"),
+                            ("heatmap_gradcam", "explanations"),
+                            ("explication_gradcam", "explanations"),
+                            ("metadonnees_gradcam", "explanations"),
+                        )
+                        if artifact.artifact_type == artifact_kind
+                    ),
+                    "other",
+                ),
+                "storage_reference": artifact.storage_reference,
+            }
+            for artifact in artifacts
+        ],
+    }
+
+
+@app.get("/cases")
+def list_cases():
+    """Retourne les analyses réellement enregistrées par le backend."""
+    with SessionLocal() as session:
+        cases = (
+            session.query(Case)
+            .order_by(desc(Case.created_at))
+            .all()
+        )
+        return {"cases": [serialize_case(session, case) for case in cases]}
+
+
+@app.post("/workflow")
+async def run_workflow(file: UploadFile = File(...)):
+    """Lance le workflow complet piloté par les agents NeuroTrace."""
+    allowed_extensions = {".jpg", ".jpeg", ".png", ".bmp", ".tif", ".tiff"}
+    extension = Path(file.filename or "").suffix.lower()
+    if extension not in allowed_extensions:
+        raise HTTPException(
+            status_code=400,
+            detail="Format non autorisé. Utilisez JPG, PNG, BMP ou TIFF.",
+        )
+
+    content = await file.read(20 * 1024 * 1024 + 1)
+    if not content:
+        raise HTTPException(status_code=400, detail="Le fichier envoyé est vide.")
+    if len(content) > 20 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Le fichier dépasse la limite de 20 Mo.")
+
+    case_id = generate_case_id()
+    try:
+        with tempfile.TemporaryDirectory(prefix="neurotrace_workflow_") as temp_dir:
+            input_path = Path(temp_dir) / f"original{extension}"
+            output_dir = Path(temp_dir) / "outputs"
+            input_path.write_bytes(content)
+
+            workflow = OrchestratorAgent().execute(
+                case_id=case_id,
+                input_path=str(input_path),
+                output_dir=str(output_dir),
+            )
+
+        if workflow["status"] not in ("termine", "termine_avec_avertissements"):
+            status_code = 422 if workflow["current_step"] == "preprocessing_agent" else 500
+            raise HTTPException(
+                status_code=status_code,
+                detail={
+                    "message": workflow.get("error") or "Le workflow a échoué.",
+                    "step": workflow.get("current_step"),
+                    "execution_log": workflow.get("execution_log", []),
+                },
+            )
+
+        with SessionLocal() as session:
+            case = session.get(Case, case_id)
+            if case is None:
+                raise HTTPException(
+                    status_code=500,
+                    detail="Le workflow est terminé, mais le cas n'a pas été enregistré.",
+                )
+            return {
+                "success": True,
+                "case": serialize_case(session, case),
+                "workflow": workflow,
+            }
+    except HTTPException:
+        raise
+    except Exception as error:
+        print(f"Erreur pendant le workflow NeuroTrace : {error}")
+        raise HTTPException(
+            status_code=500,
+            detail="Une erreur est survenue pendant l'exécution du workflow.",
+        ) from error
 
 
 # ============================================================
@@ -791,5 +953,78 @@ def get_case_provenance(case_id: str):
             "artifact_count": len(artifacts),
             "provenance": roots
         }
+
+
+# ============================================================
+# 12. CONSULTATION ET RECUPERATION DES IMAGES D'UN CAS
+# ============================================================
+
+@app.get("/cases/{case_id}/images/{image_type}")
+def get_case_image(case_id: str, image_type: str):
+    """
+    Retourne l'image associée à un cas (original, processed, heatmap, gradcam).
+    """
+    type_map = {
+        "original": "image_originale",
+        "processed": "image_pretraitee",
+        "heatmap": "heatmap_gradcam",
+        "gradcam": "explication_gradcam"
+    }
+
+    target_type = type_map.get(image_type)
+    if not target_type:
+        raise HTTPException(status_code=400, detail="Type d'image invalide (original, processed, heatmap, gradcam).")
+
+    file_path = None
+
+    # 1. Tenter via la base de données PostgreSQL
+    try:
+        with SessionLocal() as session:
+            artifact = (
+                session.query(Artifact)
+                .filter(
+                    Artifact.case_id == case_id,
+                    Artifact.artifact_type == target_type
+                )
+                .order_by(Artifact.timestamp.desc())
+                .first()
+            )
+            if artifact and artifact.storage_reference:
+                candidate = ROOT_DIR / artifact.storage_reference
+                if candidate.exists() and candidate.is_file():
+                    file_path = candidate
+    except Exception as db_err:
+        print(f"Information DB : {db_err}")
+
+    # 2. Si introuvable en base, chercher sur le disque sous data/storage/{case_id}/
+    if file_path is None:
+        case_dir = ROOT_DIR / "data" / "storage" / case_id
+        if case_dir.exists():
+            if image_type == "original":
+                candidates = list((case_dir / "original").glob("*.*"))
+                if candidates:
+                    file_path = candidates[0]
+            elif image_type == "processed":
+                candidates = list((case_dir / "processed").glob("*.*"))
+                if candidates:
+                    file_path = candidates[0]
+            elif image_type == "heatmap":
+                candidates = list((case_dir / "explanations").glob("*heatmap*.*"))
+                if candidates:
+                    file_path = candidates[0]
+            elif image_type == "gradcam":
+                candidates = list((case_dir / "explanations").glob("*gradcam*.*"))
+                if candidates:
+                    file_path = candidates[0]
+
+    if file_path is None or not file_path.exists():
+        raise HTTPException(status_code=404, detail=f"Image '{image_type}' introuvable pour le cas {case_id}.")
+
+    media_type = "image/png"
+    if file_path.suffix.lower() in [".jpg", ".jpeg"]:
+        media_type = "image/jpeg"
+
+    return FileResponse(file_path, media_type=media_type)
+
 
 
