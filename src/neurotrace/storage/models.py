@@ -82,3 +82,87 @@ class Artifact(Base):
         JSON,
         nullable=True
     )
+
+
+class User(Base):
+    """Représente un utilisateur du système NeuroTrace."""
+
+    __tablename__ = "users"
+
+    id: Mapped[str] = mapped_column(
+        String(36),
+        primary_key=True
+    )
+
+    username: Mapped[str] = mapped_column(
+        String(50),
+        unique=True,
+        index=True,
+        nullable=False
+    )
+
+    email: Mapped[str] = mapped_column(
+        String(100),
+        unique=True,
+        index=True,
+        nullable=False
+    )
+
+    hashed_password: Mapped[str] = mapped_column(
+        String(255),
+        nullable=True       # nullable → accounts MetaMask n'ont pas de mot de passe
+    )
+
+    full_name: Mapped[str | None] = mapped_column(
+        String(100),
+        nullable=True
+    )
+
+    role: Mapped[str] = mapped_column(
+        String(50),
+        default="medecin",
+        nullable=False
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )
+
+    # ── MetaMask / Web3 ──────────────────────────────────────
+    wallet_address: Mapped[str | None] = mapped_column(
+        String(42),         # 0x + 40 hex chars
+        unique=True,
+        index=True,
+        nullable=True
+    )
+
+    wallet_nonce: Mapped[str | None] = mapped_column(
+        String(128),        # random nonce to sign
+        nullable=True
+    )
+
+
+class UserSession(Base):
+    """Représente une session d'authentification active."""
+
+    __tablename__ = "user_sessions"
+
+    token: Mapped[str] = mapped_column(
+        String(128),
+        primary_key=True
+    )
+
+    user_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True
+    )
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False
+    )

@@ -19,6 +19,127 @@ class ApiClient {
     return this.baseUrl;
   }
 
+  getAuthToken() {
+    return localStorage.getItem("neurotrace_token") || null;
+  }
+
+  setAuthToken(token) {
+    if (token) {
+      localStorage.setItem("neurotrace_token", token);
+    } else {
+      localStorage.removeItem("neurotrace_token");
+    }
+  }
+
+  getAuthHeaders() {
+    const token = this.getAuthToken();
+    return token ? { Authorization: `Bearer ${token}` } : {};
+  }
+
+  /**
+   * Authentification: Inscription d'un nouvel utilisateur
+   */
+  async register(data) {
+    const response = await fetch(`${this.baseUrl}/auth/register`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(data)
+    });
+    const result = await this.handleResponse(response);
+    if (result.token) {
+      this.setAuthToken(result.token);
+    }
+    return result;
+  }
+
+  /**
+   * Authentification: Connexion utilisateur
+   */
+  async login(credentials) {
+    const response = await fetch(`${this.baseUrl}/auth/login`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(credentials)
+    });
+    const result = await this.handleResponse(response);
+    if (result.token) {
+      this.setAuthToken(result.token);
+    }
+    return result;
+  }
+
+  /**
+   * Authentification: Déconnexion utilisateur
+   */
+  async logout() {
+    const token = this.getAuthToken();
+    try {
+      if (token) {
+        await fetch(`${this.baseUrl}/auth/logout`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...this.getAuthHeaders()
+          },
+          body: JSON.stringify({ token })
+        });
+      }
+    } finally {
+      this.setAuthToken(null);
+    }
+    return { success: true };
+  }
+
+  /**
+   * Authentification: Récupérer le profil connecté
+   */
+  async getMe() {
+    const token = this.getAuthToken();
+    if (!token) return null;
+
+    const response = await fetch(`${this.baseUrl}/auth/me`, {
+      method: "GET",
+      headers: {
+        ...this.getAuthHeaders()
+      }
+    });
+    return await this.handleResponse(response);
+  }
+
+  // ── MetaMask / Web3 ───────────────────────────────────────────────────────
+
+  /**
+   * Étape 1 : demande un nonce au backend pour l'adresse wallet donnée
+   */
+  async metamaskNonce(walletAddress) {
+    const response = await fetch(`${this.baseUrl}/auth/metamask/nonce`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ wallet_address: walletAddress })
+    });
+    return await this.handleResponse(response);
+  }
+
+  /**
+   * Étape 2 : envoie la signature et récupère le token de session
+   */
+  async metamaskVerify(walletAddress, signature) {
+    const response = await fetch(`${this.baseUrl}/auth/metamask/verify`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ wallet_address: walletAddress, signature })
+    });
+    const result = await this.handleResponse(response);
+    if (result.token) {
+      this.setAuthToken(result.token);
+    }
+    return result;
+  }
+
   /**
    * Health Check: tests FastAPI /health and /
    */

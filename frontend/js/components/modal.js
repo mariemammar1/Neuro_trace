@@ -5,9 +5,10 @@
 class ModalManager {
   constructor() {
     this.activeModal = null;
+    this._escHandler = null;
   }
 
-  open({ title = "", content = "", footer = "", maxWidth = "700px" }) {
+  open({ title = "", content = "", footer = "", maxWidth = "700px", closable = true }) {
     this.close();
 
     const backdrop = document.createElement("div");
@@ -18,9 +19,11 @@ class ModalManager {
       <div class="modal-box" style="max-width: ${maxWidth}">
         <div class="modal-header">
           <h3 class="card-title">${title}</h3>
-          <button class="btn-ghost btn-sm modal-close-btn" title="Fermer">
-            <i data-lucide="x"></i>
-          </button>
+          ${closable ? `
+            <button class="btn-ghost btn-sm modal-close-btn" title="Fermer">
+              <i data-lucide="x"></i>
+            </button>
+          ` : ""}
         </div>
         <div class="modal-body">
           ${content}
@@ -38,20 +41,21 @@ class ModalManager {
     });
 
     // Close handlers
-    const closeBtn = backdrop.querySelector(".modal-close-btn");
-    if (closeBtn) closeBtn.addEventListener("click", () => this.close());
+    if (closable) {
+      const closeBtn = backdrop.querySelector(".modal-close-btn");
+      if (closeBtn) closeBtn.addEventListener("click", () => this.close());
 
-    backdrop.addEventListener("click", (e) => {
-      if (e.target === backdrop) this.close();
-    });
+      backdrop.addEventListener("click", (e) => {
+        if (e.target === backdrop) this.close();
+      });
 
-    const escHandler = (e) => {
-      if (e.key === "Escape") {
-        this.close();
-        document.removeEventListener("keydown", escHandler);
-      }
-    };
-    document.addEventListener("keydown", escHandler);
+      this._escHandler = (e) => {
+        if (e.key === "Escape") {
+          this.close();
+        }
+      };
+      document.addEventListener("keydown", this._escHandler);
+    }
 
     if (window.lucide && typeof window.lucide.createIcons === "function") {
       window.lucide.createIcons({ root: backdrop });
@@ -61,6 +65,10 @@ class ModalManager {
   }
 
   close() {
+    if (this._escHandler) {
+      document.removeEventListener("keydown", this._escHandler);
+      this._escHandler = null;
+    }
     if (!this.activeModal) return;
     const modal = this.activeModal;
     modal.classList.remove("open");

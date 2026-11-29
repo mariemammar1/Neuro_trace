@@ -46,11 +46,18 @@ class ModelLoader:
 
         print("Récupération des poids du modèle...")
 
-        # 3. Télécharger ou récupérer le fichier en cache
-        model_path = hf_hub_download(
-            repo_id=MODEL_REPO_ID,
-            filename=MODEL_FILENAME
-        )
+        # 3. Récupérer le fichier en cache local d'abord, ou télécharger si absent
+        try:
+            model_path = hf_hub_download(
+                repo_id=MODEL_REPO_ID,
+                filename=MODEL_FILENAME,
+                local_files_only=True
+            )
+        except Exception:
+            model_path = hf_hub_download(
+                repo_id=MODEL_REPO_ID,
+                filename=MODEL_FILENAME
+            )
 
         # 4. Charger les poids
         state_dict = load_file(model_path)
