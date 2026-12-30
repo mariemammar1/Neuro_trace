@@ -14,32 +14,9 @@ class AppStore {
       fabric: "unknown",
       lastCheck: null
     };
-    try {
-      this.currentUser = JSON.parse(localStorage.getItem("neurotrace_user") || "null");
-    } catch {
-      this.currentUser = null;
-    }
     this.listeners = [];
 
     this.init();
-  }
-
-  setUser(user) {
-    this.currentUser = user || null;
-    if (this.currentUser) {
-      localStorage.setItem("neurotrace_user", JSON.stringify(this.currentUser));
-    } else {
-      localStorage.removeItem("neurotrace_user");
-    }
-    this.notify("auth_changed", this.currentUser);
-  }
-
-  getUser() {
-    return this.currentUser;
-  }
-
-  isAuthenticated() {
-    return !!this.currentUser;
   }
 
   init() {

@@ -37,7 +37,6 @@ class NeuroTraceFrontendHandler(SimpleHTTPRequestHandler):
             path in ("/health", "/upload", "/workflow")
             or path.startswith("/cases")
             or path.startswith("/api")
-            or path.startswith("/auth")
         )
 
     def forward_to_backend(self, method: str):

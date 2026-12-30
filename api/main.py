@@ -24,55 +24,21 @@ if str(SRC_DIR) not in sys.path:
 # 2. IMPORTATION DES BIBLIOTHEQUES
 # ============================================================
 
-from fastapi import FastAPI, UploadFile, File, HTTPException, Header, Depends
-from fastapi.middleware.cors import CORSMiddleware
+from fastapi import FastAPI, UploadFile, File, HTTPException
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
 from sqlalchemy import desc
 
-try:
-    from neurotrace.ai.predictor import MRIPredictor, PredictionResult
-except ImportError:
-    MRIPredictor = None
-    PredictionResult = None
-
-try:
-    from neurotrace.explainability.gradcam import GradCAM
-except ImportError:
-    GradCAM = None
-
-try:
-    from neurotrace.agents.orchestrator import OrchestratorAgent
-except ImportError:
-    OrchestratorAgent = None
-
-try:
-    from neurotrace.preprocessing.processor import MRIImageProcessor
-except ImportError:
-    MRIImageProcessor = None
-
+from neurotrace.ai.predictor import MRIPredictor
+from neurotrace.preprocessing.processor import MRIImageProcessor
 from neurotrace.storage.artifact_service import ArtifactStorageService
 from neurotrace.storage.database import SessionLocal
-from neurotrace.storage.models import Case, Artifact, Base, User, UserSession
-from neurotrace.security.auth import (
-    register_user,
-    authenticate_user,
-    get_user_by_token,
-    revoke_session,
-    get_or_create_nonce,
-    authenticate_wallet,
-)
+from neurotrace.storage.models import Case, Artifact, Base
 from neurotrace.validation.validator import PredictionValidator
-
-try:
-    from neurotrace.blockchain.integrity_verifier import integrity_verifier
-except ImportError:
-    integrity_verifier = None
-
-try:
-    from neurotrace.blockchain.fabric_client import fabric_client
-except ImportError:
-    fabric_client = None
+from neurotrace.ai.predictor import PredictionResult
+from neurotrace.explainability.gradcam import GradCAM
+from neurotrace.blockchain.integrity_verifier import integrity_verifier
+from neurotrace.blockchain.fabric_client import fabric_client
+from neurotrace.agents.orchestrator import OrchestratorAgent
 
 
 # ============================================================
@@ -85,22 +51,13 @@ app = FastAPI(
     version="1.0.0"
 )
 
-# Configuration CORS pour autoriser l'accès depuis l'interface web
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 # S'assurer que les tables de base de données existent (PostgreSQL ou SQLite local)
 try:
     Base.metadata.create_all(bind=SessionLocal().get_bind())
 except Exception as _init_db_err:
     print(f"[NeuroTrace] Avertissement initialisation tables : {_init_db_err}")
 
-image_processor = MRIImageProcessor() if MRIImageProcessor is not None else None
+image_processor = MRIImageProcessor()
 artifact_service = ArtifactStorageService()
 
 # Le modèle sera chargé une seule fois, à la première prédiction.
@@ -137,189 +94,6 @@ def verifier_etat():
         "status": "healthy",
         "application": "NeuroTrace"
     }
-
-
-# ============================================================
-# 4.1. AUTHENTIFICATION (LOGIN, LOGOUT, REGISTRE)
-# ============================================================
-
-class RegisterRequest(BaseModel):
-    username: str
-    email: str
-    password: str
-    full_name: str | None = None
-    role: str = "medecin"
-
-
-class LoginRequest(BaseModel):
-    username: str
-    password: str
-
-
-class LogoutRequest(BaseModel):
-    token: str | None = None
-
-
-class MetaMaskNonceRequest(BaseModel):
-    wallet_address: str
-
-
-class MetaMaskAuthRequest(BaseModel):
-    wallet_address: str
-    signature: str
-
-
-def get_current_user(authorization: str | None = Header(None, alias="Authorization")) -> dict:
-    if not authorization:
-        raise HTTPException(status_code=401, detail="Jeton d'authentification manquant.")
-
-    token = authorization.replace("Bearer ", "").strip()
-    with SessionLocal() as db:
-        user = get_user_by_token(db, token)
-        if not user:
-            raise HTTPException(status_code=401, detail="Session expirée ou jeton invalide.")
-        return {
-            "id": user.id,
-            "username": user.username,
-            "email": user.email,
-            "full_name": user.full_name,
-            "role": user.role,
-            "wallet_address": user.wallet_address,
-            "created_at": user.created_at.isoformat() if user.created_at else None
-        }
-
-
-@app.post("/auth/register")
-def register(request: RegisterRequest):
-    """Inscrit un nouvel utilisateur et renvoie son jeton de session."""
-    try:
-        with SessionLocal() as db:
-            user, token = register_user(
-                db=db,
-                username=request.username,
-                email=request.email,
-                password=request.password,
-                full_name=request.full_name,
-                role=request.role
-            )
-            return {
-                "message": "Inscription réussie.",
-                "token": token,
-                "user": {
-                    "id": user.id,
-                    "username": user.username,
-                    "email": user.email,
-                    "full_name": user.full_name,
-                    "role": user.role
-                }
-            }
-    except ValueError as err:
-        raise HTTPException(status_code=400, detail=str(err))
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Erreur lors de l'inscription : {str(err)}")
-
-
-@app.post("/auth/login")
-def login(request: LoginRequest):
-    """Authentifie un utilisateur et renvoie son jeton de session."""
-    try:
-        with SessionLocal() as db:
-            user, token = authenticate_user(
-                db=db,
-                identifier=request.username,
-                password=request.password
-            )
-            return {
-                "message": "Connexion réussie.",
-                "token": token,
-                "user": {
-                    "id": user.id,
-                    "username": user.username,
-                    "email": user.email,
-                    "full_name": user.full_name,
-                    "role": user.role
-                }
-            }
-    except ValueError as err:
-        raise HTTPException(status_code=401, detail=str(err))
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Erreur lors de la connexion : {str(err)}")
-
-
-@app.post("/auth/logout")
-def logout(
-    request: LogoutRequest | None = None,
-    authorization: str | None = Header(None, alias="Authorization")
-):
-    """Déconnecte un utilisateur en révoquant son jeton de session."""
-    token = None
-    if authorization:
-        token = authorization.replace("Bearer ", "").strip()
-    elif request and request.token:
-        token = request.token.strip()
-
-    if token:
-        with SessionLocal() as db:
-            revoke_session(db, token)
-
-    return {
-        "message": "Déconnexion réussie.",
-        "success": True
-    }
-
-
-@app.get("/auth/me")
-def me(current_user: dict = Depends(get_current_user)):
-    """Renvoie les informations de l'utilisateur actuellement authentifié."""
-    return {
-        "user": current_user
-    }
-
-
-# ── MetaMask / Web3 endpoints ─────────────────────────────────────────────────
-
-@app.post("/auth/metamask/nonce")
-def metamask_nonce(request: MetaMaskNonceRequest):
-    """
-    Étape 1 du login MetaMask.
-    Retourne un nonce aléatoire que le frontend doit faire signer par MetaMask.
-    """
-    try:
-        with SessionLocal() as db:
-            nonce = get_or_create_nonce(db, request.wallet_address)
-            return {
-                "nonce": nonce,
-                "message": f"NeuroTrace Authentication\nNonce: {nonce}"
-            }
-    except ValueError as err:
-        raise HTTPException(status_code=400, detail=str(err))
-
-
-@app.post("/auth/metamask/verify")
-def metamask_verify(request: MetaMaskAuthRequest):
-    """
-    Étape 2 du login MetaMask.
-    Vérifie la signature et crée une session si valide.
-    """
-    try:
-        with SessionLocal() as db:
-            user, token = authenticate_wallet(db, request.wallet_address, request.signature)
-            return {
-                "message": "Connexion MetaMask réussie.",
-                "token": token,
-                "user": {
-                    "id": user.id,
-                    "username": user.username,
-                    "email": user.email,
-                    "full_name": user.full_name,
-                    "role": user.role,
-                    "wallet_address": user.wallet_address,
-                }
-            }
-    except ValueError as err:
-        raise HTTPException(status_code=401, detail=str(err))
-    except Exception as err:
-        raise HTTPException(status_code=500, detail=f"Erreur d'authentification : {str(err)}")
 
 
 # ============================================================

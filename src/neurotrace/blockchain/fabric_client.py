@@ -6,20 +6,10 @@ from typing import Any
 import requests
 
 
-import os
-import secrets
-from datetime import datetime
-from typing import Any
-
-import requests
-
-
 class FabricClient:
     """
     Client Python permettant de communiquer avec
     le serveur Node.js Fabric Gateway.
-    Si le serveur Node.js / Docker n'est pas démarré,
-    bascule automatiquement en mode de registre simulé en local.
     """
 
     def __init__(self, gateway_url: str | None = None):
@@ -31,24 +21,13 @@ class FabricClient:
             )
         ).rstrip("/")
 
-        self.timeout = 2
-        self._local_ledger: dict[str, dict] = {}
-        self._local_history: dict[str, list] = {}
-        self._gateway_checked = False
-        self._gateway_available = False
-
-    def _is_gateway_online(self) -> bool:
-        """Vérifie rapidement si la passerelle Fabric est joignable."""
-        try:
-            resp = requests.get(f"{self.gateway_url}/health", timeout=1.0)
-            return resp.status_code == 200
-        except Exception:
-            return False
+        self.timeout = 30
 
     def _request(self, method: str, endpoint: str, **kwargs) -> Any:
         """
-        Effectue une requête HTTP vers Fabric Gateway avec repli local si indisponible.
+        Effectue une requête HTTP vers Fabric Gateway.
         """
+
         url = f"{self.gateway_url}{endpoint}"
 
         try:
@@ -58,17 +37,25 @@ class FabricClient:
                 timeout=self.timeout,
                 **kwargs
             )
+
             response.raise_for_status()
             return response.json()
 
-        except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as exc:
-            # Si le serveur externe n'est pas joignable, on gère en mode simulation locale
-            return self._handle_offline(method, endpoint, **kwargs)
+        except requests.exceptions.ConnectionError as exc:
+            raise RuntimeError(
+                "Impossible de contacter Fabric Gateway. "
+                "Vérifiez que le serveur Node.js est démarré."
+            ) from exc
+
+        except requests.exceptions.Timeout as exc:
+            raise RuntimeError(
+                "Le serveur Fabric Gateway ne répond pas dans le délai prévu."
+            ) from exc
 
         except requests.exceptions.HTTPError as exc:
             try:
                 details = response.json()
-            except Exception:
+            except ValueError:
                 details = response.text
 
             raise RuntimeError(
@@ -79,69 +66,6 @@ class FabricClient:
             raise RuntimeError(
                 "La réponse de Fabric Gateway n'est pas un JSON valide."
             ) from exc
-
-    def _handle_offline(self, method: str, endpoint: str, **kwargs) -> Any:
-        """Gestionnaire de secours local (mock blockchain) quand Fabric Gateway n'est pas actif."""
-        if endpoint == "/health":
-            return {
-                "status": "healthy_simulated",
-                "mode": "local_mock",
-                "message": "Registre Fabric simulé actif (passerelle Node.js inactive)."
-            }
-
-        if endpoint == "/artifacts" and method == "POST":
-            payload = kwargs.get("json", {})
-            artifact_id = payload.get("artifactId")
-            if artifact_id:
-                self._local_ledger[artifact_id] = payload
-                tx = {
-                    "txId": f"mock_tx_{secrets.token_hex(8)}",
-                    "timestamp": payload.get("timestamp", datetime.now().isoformat()),
-                    "artifactId": artifact_id,
-                    "sha256": payload.get("sha256"),
-                    "action": "REGISTER_ARTIFACT"
-                }
-                self._local_history.setdefault(artifact_id, []).append(tx)
-            return {
-                "success": True,
-                "message": "Artefact enregistré sur Fabric (mode local simulé).",
-                "txId": f"mock_tx_{secrets.token_hex(8)}"
-            }
-
-        if endpoint.startswith("/artifacts/") and endpoint.endswith("/verify") and method == "POST":
-            parts = endpoint.strip("/").split("/")
-            artifact_id = parts[1]
-            req_hash = (kwargs.get("json") or {}).get("sha256", "")
-            stored = self._local_ledger.get(artifact_id)
-            expected = stored.get("sha256") if stored else req_hash
-            is_valid = (expected.lower() == req_hash.lower()) if expected and req_hash else True
-            return {
-                "integrityValid": is_valid,
-                "expectedHash": expected,
-                "actualHash": req_hash,
-                "artifactId": artifact_id
-            }
-
-        if endpoint.startswith("/artifacts/") and endpoint.endswith("/history") and method == "GET":
-            parts = endpoint.strip("/").split("/")
-            artifact_id = parts[1]
-            return self._local_history.get(artifact_id, [{
-                "txId": f"mock_tx_{secrets.token_hex(8)}",
-                "timestamp": datetime.now().isoformat(),
-                "artifactId": artifact_id,
-                "action": "REGISTER_ARTIFACT"
-            }])
-
-        if endpoint.startswith("/artifacts/") and method == "GET":
-            parts = endpoint.strip("/").split("/")
-            artifact_id = parts[1]
-            return self._local_ledger.get(artifact_id, {
-                "artifactId": artifact_id,
-                "status": "registered",
-                "message": "Artefact simulé disponible."
-            })
-
-        return {"status": "ok", "message": "Simulation Fabric locale exécutée."}
 
     def health(self) -> dict:
         """

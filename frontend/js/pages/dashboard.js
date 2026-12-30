@@ -285,7 +285,7 @@ class DashboardPage {
         return `
           <tr>
             <td>
-              <span class="text-mono" style="font-weight: 600; color: var(--text-main);">${c.case_id}</span>
+              <span class="text-mono" style="font-weight: 600; color: #fff;">${c.case_id}</span>
               ${c.patient_pseudo_id ? `<br><small style="color: var(--text-dim); font-size: 0.72rem;">${c.patient_pseudo_id}</small>` : ''}
             </td>
             <td style="color: var(--text-muted); font-size: 0.82rem;">${formattedDate}</td>
@@ -295,7 +295,7 @@ class DashboardPage {
               </span>
             </td>
             <td>
-              <strong style="color: var(--text-main);">${c.confidence.toFixed(1)} %</strong>
+              <strong style="color: #fff;">${c.confidence.toFixed(1)} %</strong>
             </td>
             <td>
               <span class="badge ${statusClass}">
